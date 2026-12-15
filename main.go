@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
 	"health-bag-server/config"
 	"health-bag-server/server/database"
+	"health-bag-server/server/diagnosis"
 	"health-bag-server/service/ingest"
 	"server01.jz/cloudia-module/mcs"
 )
@@ -43,6 +45,11 @@ func run() (err error) {
 		return err
 	}
 
+	frontend, err := diagnosis.LoadFrontend(filepath.Join(filepath.Dir(*configPath), "frontend", "dist"))
+	if err != nil {
+		return err
+	}
+
 	// 加载并校验配置。
 	cfg, err := config.Load(*configPath)
 	if err != nil {
@@ -69,5 +76,22 @@ func run() (err error) {
 	}
 
 	// 启动导入服务，收到退出信号后等待 worker 退出。
-	return ingest.Start(ctx, cfg, repository)
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	webDone := make(chan error, 1)
+	webReady := make(chan struct{})
+	go func() {
+		webDone <- diagnosis.ServeSite(ctx, repository.DB, "127.0.0.1:8090", frontend, func() { close(webReady) })
+		stop()
+	}()
+	select {
+	case <-webReady:
+		if ctx.Err() == nil {
+			err = ingest.Start(ctx, cfg, repository)
+		}
+		stop()
+		return errors.Join(err, <-webDone)
+	case <-ctx.Done():
+		return <-webDone
+	}
 }

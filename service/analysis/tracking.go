@@ -20,7 +20,10 @@ func tracking(commands, feedback []model.ActuatorFrame, cfg config.Tracking) ([]
 		return results, nil
 	}
 	if len(cfg.Channels) == 0 {
-		return nil, fmt.Errorf("检测到执行器话题，但尚未配置电机字段及单位映射；请按协议填写 analysis.tracking.channels，原始bag已保留")
+		if !hasDualSteeringLayout(commands) || !hasDualSteeringLayout(feedback) {
+			return nil, fmt.Errorf("执行器消息不符合内置的双舵轮布局；请按协议填写 analysis.tracking.channels，原始bag已保留")
+		}
+		cfg.Channels = dualSteeringChannels()
 	}
 	for _, channel := range cfg.Channels {
 		cmd, err := mapped(commands, channel.Command, cfg.UseMessageStamp)
@@ -103,6 +106,39 @@ func tracking(commands, feedback []model.ActuatorFrame, cfg config.Tracking) ([]
 		results = append(results, result)
 	}
 	return results, nil
+}
+
+func hasDualSteeringLayout(frames []model.ActuatorFrame) bool {
+	for _, frame := range frames {
+		if len(frame.Actuators) == 0 || frame.Actuators[0].Type != 2 {
+			return false
+		}
+		motors := frame.Actuators[0].Motors
+		if len(motors) != 4 || motors[0].Type != 1 || motors[1].Type != 2 ||
+			motors[2].Type != 1 || motors[3].Type != 2 {
+			return false
+		}
+	}
+	return true
+}
+
+func dualSteeringChannels() []config.Channel {
+	var channels []config.Channel
+	for _, wheel := range []struct {
+		name       string
+		motorIndex int
+	}{
+		{name: "front_wheel_speed", motorIndex: 0},
+		{name: "rear_wheel_speed", motorIndex: 2},
+	} {
+		// 双舵轮的下发与反馈均从速度环的首个数据项读取轮速，单位为 m/s。
+		fields := []config.Field{{ActuatorIndex: 0, MotorIndex: wheel.motorIndex, DataIndex: 0, Scale: 1}}
+		channels = append(channels, config.Channel{
+			Name: wheel.name, Quantity: "motor", Command: fields, Feedback: fields,
+			ErrorThreshold: 0.05, StepThreshold: 0.1, ReachFraction: 0.9,
+		})
+	}
+	return channels
 }
 
 func mapped(frames []model.ActuatorFrame, fields []config.Field, useSource bool) ([]speedPoint, error) {
