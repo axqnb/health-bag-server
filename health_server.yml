@@ -8,5 +8,5 @@ mysql:
 # FTP 接收目录与车辆的对应关系；多辆车可以继续添加。
 # directory 是服务器上的本地目录，不是 FTP 地址；相对路径以本配置文件所在目录为基准。
 inputs:
-  - directory: 'D:\phpStudy\phpstudy_pro\WWW\FTP_download\test_data2' # 该目录对应的 FTP 下载目录
-    robot_id: 2 # 该目录对应的真实车辆 ID
+  - directory: 'D:\phpStudy\phpstudy_pro\WWW\FTP_download\robot_4' # 该目录对应的 FTP 下载目录
+    robot_id: 4 # 该目录对应的真实车辆 ID

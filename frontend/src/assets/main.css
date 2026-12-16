@@ -25,15 +25,29 @@ h2 { font-size: 16px; }
 .metadata { margin-bottom: 14px; }
 .tools { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 14px 16px; background: white; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 14px; }
 .tools label { display: grid; gap: 6px; font-size: 13px; }
+.tools .replay-toggle { display: flex; align-items: center; min-height: 34px; }
 button, select, input { min-height: 34px; border: 1px solid #cdd5e3; border-radius: 5px; padding: 5px 10px; background: white; }
-.primary, .back, .icon-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.primary, .back, .icon-button, .ai-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
 .primary { color: white; background: var(--blue); border-color: var(--blue); }
+.ai-button { color: var(--blue); background: #eaf1ff; border-color: #a9c3fa; }
 .panel, .overview { background: white; border: 1px solid var(--line); border-radius: 6px; }
 .overview { display: flex; flex-wrap: wrap; gap: 14px 34px; margin: 0 0 14px; padding: 15px 16px; }
 .panel > .overview { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; margin: 0; }
 .overview dd { margin-top: 5px; font-size: 18px; font-weight: 650; }
+.replay-coverage dd { font-size: 13px; }
+.replay-requirements { padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.replay-requirements summary { cursor: pointer; }
 .detail-facts dd { font-size: 15px; }
 .table-tools { border: 0; margin: 0; align-items: center; }
+.ai-panel { padding: 0 16px 12px; }
+.ai-scope, .ai-limits { color: var(--muted); font-size: 13px; }
+.ai-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+.ai-panel .error { margin-top: 8px; }
+.ai-report { margin-top: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 6px; background: #f8faff; line-height: 1.55; overflow-wrap: anywhere; }
+.ai-report .section-title { margin-bottom: 8px; }
+.ai-report h3 { margin: 10px 0 4px; font-size: 14px; }
+.ai-report ul, .ai-report ol { margin: 0; padding-inline-start: 20px; }
+.ai-report .ai-limits { margin-top: 10px; }
 .segments { display: flex; }
 .segments button + button { margin-left: -1px; }
 .segments button[aria-pressed="true"] { color: var(--blue); background: #eaf1ff; border-color: #a9c3fa; z-index: 1; }

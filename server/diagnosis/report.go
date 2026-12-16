@@ -59,20 +59,24 @@ type baseline struct {
 }
 
 type finding struct {
-	Type   string `json:"type"`
-	Action string `json:"action"`
-	Reason string `json:"reason"`
-	First  int    `json:"first"`
-	Last   int    `json:"last"`
-	Peak   int    `json:"peak"`
+	Type      string   `json:"type"`
+	Action    string   `json:"action"`
+	Reason    string   `json:"reason"`
+	First     int      `json:"first"`
+	Last      int      `json:"last"`
+	Peak      int      `json:"peak"`
+	Algorithm string   `json:"algorithm,omitempty"`
+	Score     *float64 `json:"score,omitempty"`
+	Limit     *float64 `json:"limit,omitempty"`
 }
 
 type series struct {
-	Group    group     `json:"group"`
-	Metric   metric    `json:"metric"`
-	Baseline baseline  `json:"baseline"`
-	Points   []point   `json:"points"`
-	Findings []finding `json:"findings"`
+	Group     group     `json:"group"`
+	Metric    metric    `json:"metric"`
+	Baseline  baseline  `json:"baseline"`
+	Points    []point   `json:"points"`
+	Findings  []finding `json:"findings"`
+	Algorithm string    `json:"algorithm,omitempty"`
 }
 
 type observation struct {
@@ -84,9 +88,15 @@ type observation struct {
 type window struct {
 	From, To time.Time
 	Days     int
+	Replay   bool
 }
 
-func readReport(ctx context.Context, db *gorm.DB, w window) ([]series, error) {
+type reportResult struct {
+	Series []series            `json:"series"`
+	Replay []algorithmCoverage `json:"replay,omitempty"`
+}
+
+func readReport(ctx context.Context, db *gorm.DB, w window) (reportResult, error) {
 	db = db.WithContext(ctx)
 	historyStart := w.From.AddDate(0, 0, -w.Days)
 	var tasks []model.Task
@@ -95,13 +105,14 @@ func readReport(ctx context.Context, db *gorm.DB, w window) ([]series, error) {
 		Where("start_timestamp >= ? AND start_timestamp < ?", historyStart.Unix(), w.To.Unix()).
 		Order("start_timestamp, id").Limit(maxTasks + 1).Find(&tasks).Error
 	if err != nil {
-		return nil, err
+		return reportResult{}, err
 	}
 	if len(tasks) > maxTasks {
-		return nil, errTooManyTasks
+		return reportResult{}, errTooManyTasks
 	}
 
 	buckets := make(map[group]*series)
+	forestGroups := make(map[group][]forestTask)
 	for offset := 0; offset < len(tasks); offset += 1000 {
 		batch := tasks[offset:min(offset+1000, len(tasks))]
 		ids := make([]uint64, 0, len(batch))
@@ -111,10 +122,10 @@ func readReport(ctx context.Context, db *gorm.DB, w window) ([]series, error) {
 		var process []model.ProcessControl
 		var tracking []model.ActuatorTracking
 		if err := db.Where("task_id IN ?", ids).Find(&process).Error; err != nil {
-			return nil, err
+			return reportResult{}, err
 		}
 		if err := db.Where("task_id IN ? AND channel IN ?", ids, []string{"front_wheel_speed", "rear_wheel_speed"}).Find(&tracking).Error; err != nil {
-			return nil, err
+			return reportResult{}, err
 		}
 		controls := make(map[uint64]model.ProcessControl, len(process))
 		for _, row := range process {
@@ -128,7 +139,11 @@ func readReport(ctx context.Context, db *gorm.DB, w window) ([]series, error) {
 			wheels[row.TaskID][row.Channel] = row
 		}
 		for _, task := range batch {
-			for _, item := range observations(task, controls[task.ID], wheels[task.ID]) {
+			items := observations(task, controls[task.ID], wheels[task.ID])
+			if w.Replay && len(items) > 0 {
+				addForestTask(forestGroups, items)
+			}
+			for _, item := range items {
 				s := buckets[item.group]
 				if s == nil {
 					s = &series{Group: item.group, Metric: item.metric, Findings: []finding{}}
@@ -139,12 +154,20 @@ func readReport(ctx context.Context, db *gorm.DB, w window) ([]series, error) {
 		}
 	}
 	result := make([]series, 0, len(buckets))
+	from, to := float64(w.From.Unix()), float64(w.To.Unix())
 	for _, s := range buckets {
-		if diagnose(s, float64(w.From.Unix()), float64(w.To.Unix())) {
+		if diagnose(s, from, to) {
 			result = append(result, *s)
 		}
 	}
 	reviewFleet(result)
+	var coverage []algorithmCoverage
+	if w.Replay {
+		result, coverage = compareAlgorithms(ctx, result, forestGroups, from, to)
+		if err := ctx.Err(); err != nil {
+			return reportResult{}, err
+		}
+	}
 	sort.Slice(result, func(i, j int) bool {
 		a, b := result[i], result[j]
 		if a.Group.RobotID != b.Group.RobotID {
@@ -161,7 +184,7 @@ func readReport(ctx context.Context, db *gorm.DB, w window) ([]series, error) {
 		}
 		return fmt.Sprint(a.Group) < fmt.Sprint(b.Group)
 	})
-	return result, nil
+	return reportResult{Series: result, Replay: coverage}, nil
 }
 
 func observations(task model.Task, process model.ProcessControl, wheels map[string]model.ActuatorTracking) []observation {

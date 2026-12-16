@@ -1,10 +1,18 @@
-export async function request(path, { params, signal } = {}) {
+export async function request(path, { params, signal, body } = {}) {
   const query = params ? '?' + new URLSearchParams(params) : ''
-  const response = await fetch('/api' + path + query, { signal })
+  const options = { signal }
+  if (body != null) {
+    options.method = 'POST'
+    options.headers = { 'Content-Type': 'application/json' }
+    options.body = JSON.stringify(body)
+  }
+  const response = await fetch('/api' + path + query, options)
   if (!response.ok) {
     const plain = response.headers.get('content-type')?.includes('text/plain')
     const message = plain ? (await response.text()).trim() : ''
-    throw new Error(message || '诊断 API 暂不可用，请检查后端和代理地址。')
+    const error = new Error(message || '诊断 API 暂不可用，请检查后端和代理地址。')
+    error.status = response.status
+    throw error
   }
   return response.json()
 }

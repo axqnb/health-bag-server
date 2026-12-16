@@ -14,7 +14,7 @@ export function defaultScope() {
   const end = new Date();
   const start = new Date(end);
   start.setDate(start.getDate() - 6);
-  return { from: date.format(start), to: date.format(end), history: '7' };
+  return { from: date.format(start), to: date.format(end), history: '7', replay: '0' };
 }
 
 export function reportEntries(report) {
@@ -22,10 +22,11 @@ export function reportEntries(report) {
     const findings = series.findings.length ? series.findings : [{
       type: series.baseline.upper == null ? '历史基线不足' : '未触发异常',
       action: '继续观察',
+      algorithm: series.algorithm,
       peak: series.points.findLastIndex(p => p.start >= report.from && p.start < report.to && p.value != null),
     }];
     return findings.filter(f => f.peak >= 0).map(finding => ({
-      id: index + ':' + finding.peak, series, finding, point: series.points[finding.peak],
+      id: [index, finding.algorithm ?? '', finding.peak].join(':'), series, finding, point: series.points[finding.peak],
     }));
   }).sort((a, b) => Number(b.finding.first != null) - Number(a.finding.first != null)
     || b.point.start - a.point.start);
