@@ -11,17 +11,18 @@ import (
 )
 
 type Config struct {
-	Mysql         *mcs.Sql `yaml:"mysql"`
-	AutoMigrate   bool     `yaml:"auto_migrate"`
-	WorkDir       string   `yaml:"work_dir"`
-	ScanSeconds   float64  `yaml:"scan_seconds"`
-	StableSeconds float64  `yaml:"stable_seconds"`
-	RetrySeconds  float64  `yaml:"retry_seconds"`
-	Workers       int      `yaml:"workers"`
-	MaxBagBytes   int64    `yaml:"max_bag_bytes"`
-	MaxMessages   uint64   `yaml:"max_messages"`
-	Inputs        []Input  `yaml:"inputs"`
-	Analysis      Analysis `yaml:"analysis"`
+	Mysql                *mcs.Sql `yaml:"mysql"`
+	AutoMigrate          bool     `yaml:"auto_migrate"`
+	DeleteBagAfterImport bool     `yaml:"delete_bag_after_import"`
+	WorkDir              string   `yaml:"work_dir"`
+	ScanSeconds          float64  `yaml:"scan_seconds"`
+	StableSeconds        float64  `yaml:"stable_seconds"`
+	RetrySeconds         float64  `yaml:"retry_seconds"`
+	Workers              int      `yaml:"workers"`
+	MaxBagBytes          int64    `yaml:"max_bag_bytes"`
+	MaxMessages          uint64   `yaml:"max_messages"`
+	Inputs               []Input  `yaml:"inputs"`
+	Analysis             Analysis `yaml:"analysis"`
 }
 
 type Input struct {
@@ -86,7 +87,7 @@ type Field struct {
 func Defaults() Config {
 	return Config{
 		Mysql:       &mcs.Sql{MaxLifeTime: 300, MaxOpenConn: 10, MaxIdleConn: 5},
-		AutoMigrate: true, WorkDir: "data/work",
+		AutoMigrate: true, DeleteBagAfterImport: true, WorkDir: "data/work",
 		ScanSeconds: 5, StableSeconds: 60, RetrySeconds: 60, Workers: 1,
 		MaxBagBytes: 1024 * 1024 * 1024, MaxMessages: 5000000,
 		Analysis: Analysis{

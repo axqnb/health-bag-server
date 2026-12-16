@@ -1,3 +1,5 @@
+delete_bag_after_import: true # 入库成功后删除原始 bag，设为 false 则移到接收目录同级的 robot_<车辆ID>_backup
+
 # MySQL 数据库连接：按实际服务器填写。
 mysql:
   address: "127.0.0.1:3306" # 数据库 IP 和端口

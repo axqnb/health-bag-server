@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"health-bag-server/config"
@@ -27,14 +28,15 @@ type Saver interface {
 }
 
 type Processor struct {
-	Reader BagReader
-	Store  Saver
-	Config config.Config
+	Reader   BagReader
+	Store    Saver
+	Config   config.Config
+	backupMu sync.Mutex
 }
 
 type snapshot struct {
-	path, original, digest string
-	signature              os.FileInfo
+	path, original, digest, inputRoot string
+	signature                         os.FileInfo
 }
 
 type contextReader struct {
@@ -162,7 +164,7 @@ func (p *Processor) copy(ctx context.Context, path string, input config.Input) (
 		return nil, err
 	}
 	ok = true
-	return &snapshot{temp.Name(), real, hex.EncodeToString(hasher.Sum(nil)), before}, nil
+	return &snapshot{temp.Name(), real, hex.EncodeToString(hasher.Sum(nil)), root, before}, nil
 }
 
 func (p *Processor) Process(ctx context.Context, path string, input config.Input) (err error) {
@@ -200,11 +202,62 @@ func (p *Processor) Process(ctx context.Context, path string, input config.Input
 	if notes := qualityNotes(bundle.Task.Quality); notes != "" {
 		info("任务数据说明：车辆ID=%d，任务标识=%s，%s", input.RobotID, bundle.Task.TaskKey, notes)
 	}
-	if err := removeCommitted(ctx, snap); err != nil {
-		return fmt.Errorf("任务数据已提交，但原始bag尚未删除：%w", err)
+	if err := verifyCommitted(ctx, snap); err != nil {
+		if p.Config.DeleteBagAfterImport && os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("任务数据已提交，但核验源bag失败：%w", err)
 	}
-	info("入库后删除bag成功：文件=%q，车辆ID=%d，任务标识=%s，耗时=%s", path, input.RobotID, bundle.Task.TaskKey, time.Since(started))
+	if p.Config.DeleteBagAfterImport {
+		if err := os.Remove(snap.original); err != nil {
+			return fmt.Errorf("任务数据已提交，但原始bag尚未删除：%w", err)
+		}
+		info("入库后删除bag成功：文件=%q，车辆ID=%d，任务标识=%s，耗时=%s", path, input.RobotID, bundle.Task.TaskKey, time.Since(started))
+		return nil
+	}
+	destination, err := p.backupCommitted(snap, input.RobotID)
+	if err != nil {
+		return fmt.Errorf("任务数据已提交，但移动原始bag到备份目录失败：%w", err)
+	}
+	info("入库后备份bag成功：文件=%q，备份=%q，车辆ID=%d，任务标识=%s，耗时=%s", path, destination, input.RobotID, bundle.Task.TaskKey, time.Since(started))
 	return nil
+}
+
+func (p *Processor) backupCommitted(snap *snapshot, robotID int64) (string, error) {
+	dir := backupDirectory(snap.inputRoot, robotID)
+	if err := os.MkdirAll(dir, 0750); err != nil {
+		return "", err
+	}
+	stat, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !stat.IsDir() {
+		return "", fmt.Errorf("备份路径必须是普通目录：%s", dir)
+	}
+
+	// 多个 worker 可能同时处理不同子目录中的同名 bag。
+	p.backupMu.Lock()
+	defer p.backupMu.Unlock()
+	name := filepath.Base(snap.original)
+	destination := filepath.Join(dir, name)
+	reserved := ""
+	if _, err := os.Lstat(destination); err == nil {
+		reserved, err = os.MkdirTemp(dir, "duplicate-")
+		if err != nil {
+			return "", err
+		}
+		destination = filepath.Join(reserved, name)
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := os.Rename(snap.original, destination); err != nil {
+		if reserved != "" {
+			_ = os.Remove(reserved)
+		}
+		return "", err
+	}
+	return destination, nil
 }
 
 func qualityNotes(raw string) string {
@@ -235,11 +288,8 @@ func qualityNotes(raw string) string {
 	return strings.Join(notes, "；")
 }
 
-func removeCommitted(ctx context.Context, snap *snapshot) error {
+func verifyCommitted(ctx context.Context, snap *snapshot) error {
 	f, err := os.Open(snap.original)
-	if os.IsNotExist(err) {
-		return nil
-	}
 	if err != nil {
 		return err
 	}
@@ -249,7 +299,7 @@ func removeCommitted(ctx context.Context, snap *snapshot) error {
 		return err
 	}
 	if !sameFile(before, snap.signature) {
-		return fmt.Errorf("生成临时副本后源文件被替换或修改，本次不删除")
+		return fmt.Errorf("生成临时副本后源文件被替换或修改")
 	}
 	hash := sha256.New()
 	if _, err := io.Copy(hash, contextReader{ctx, f}); err != nil {
@@ -260,13 +310,10 @@ func removeCommitted(ctx context.Context, snap *snapshot) error {
 		return err
 	}
 	if !sameFile(before, after) || hex.EncodeToString(hash.Sum(nil)) != snap.digest {
-		return fmt.Errorf("源文件内容与解析副本不一致，本次不删除")
+		return fmt.Errorf("源文件内容与解析副本不一致")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Remove(snap.original)
+	return f.Close()
 }
