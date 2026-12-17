@@ -16,10 +16,10 @@ Push-Location frontend
 npm.cmd ci
 npm.cmd run build
 Pop-Location
-go build -o bin/health-bag-server.exe .
+go build -o .\health-bag-server.exe .
 ```
 
-前端产物是完整的 `frontend/dist`，后端产物是 `bin/health-bag-server.exe`。更新现场程序时，从 `bin` 复制本次构建的 exe，避免带上项目根目录可能残留的同名程序。
+前端产物是完整的 `frontend/dist`。后端构建直接替换项目根目录的 `health-bag-server.exe`，更新现场时从项目根目录复制该文件。
 
 ### 现场部署
 
@@ -42,7 +42,7 @@ Set-Location D:\axq
 .\health-bag-server.exe -config .\health_server.yml
 ```
 
-本地开发时可在项目根目录运行 `.\bin\health-bag-server.exe`。省略 `-config` 时，程序读取**当前工作目录**的 `health_server.yml`。前端产物始终从配置文件所在目录下的 `frontend/dist` 读取。
+本地开发时可在项目根目录运行 `.\health-bag-server.exe`。省略 `-config` 时，程序读取**当前工作目录**的 `health_server.yml`。前端产物始终从配置文件所在目录下的 `frontend/dist` 读取。
 
 浏览器在部署机本地打开 [AGV 运维平台](http://127.0.0.1:8090/)。默认监听 `127.0.0.1:8090`，使用启动日志中的地址访问。部署机运行网页和导入所需的是对应平台的 Go 二进制、前端产物、配置以及可访问的 MySQL 和接收目录。Claude 报告另需在部署机安装并登录 Claude Code。
 
@@ -110,9 +110,9 @@ inputs:
 
 ### Claude AI 诊断报告
 
-运行离线诊断后，在结果区点「AI 算法分析」。报告包含概况、主要发现、排查建议和数据局限。后端根据已运行的日期范围与结果筛选重读诊断数据，优先发送异常和处置级别高的结果，最多发送 24 条。页面显示实际纳入数和命中总数。提交给本机 Claude CLI 的业务数据包括车辆和路径编号、任务 ID、指标、基线及异常摘要。原始 bag 和数据库配置不进入请求。诊断报告仅展示在当前页面。
+运行离线诊断后，在结果区点「AI 算法分析」。报告包含概况、主要发现、排查建议和数据局限。后端根据已运行的日期范围与结果筛选重读诊断数据，优先发送异常和处置级别高的结果，最多发送 100 条。页面显示实际纳入数和命中总数。提交给本机 Claude CLI 的业务数据包括车辆和路径编号、任务 ID、指标、基线及异常摘要。原始 bag 和数据库配置不进入请求。诊断报告仅展示在当前页面。
 
-Claude Code 须安装在后端运行的机器上，并由运行后端的系统用户完成 `claude auth login`。服务默认从 PATH 查找 Claude，也支持 Windows 的 npm 安装入口。如果服务账号的 PATH 中找不到 CLI，可设置 `HEALTH_BAG_CLAUDE_PATH` 为 Claude 可执行文件的绝对路径，Windows 使用实际的 `claude.exe`。生成报告使用该账号的 Claude 额度。后端一次执行一个 AI 请求，CLI 超时为 80 秒，页面可以取消。
+Claude Code 须安装在后端运行的机器上，并由运行后端的系统用户完成 `claude auth login`。服务默认从 PATH 查找 Claude，也支持 Windows 的 npm 安装入口。如果服务账号的 PATH 中找不到 CLI，可设置 `HEALTH_BAG_CLAUDE_PATH` 为 Claude 可执行文件的绝对路径，Windows 使用实际的 `claude.exe`。生成报告使用该账号的 Claude 额度。后端一次执行一个 AI 请求，等待 CLI 返回，页面可以取消。
 
 ## 数据库
 
@@ -215,7 +215,7 @@ analysis:
 | 现场现象 | 检查方式 |
 | --- | --- |
 | 先显示平台已启动，随即报「无法访问接收目录」或「无法确定接收目录」 | 逐项核对 `inputs.directory` 与 FTP 实际落盘目录。用 `Test-Path -LiteralPath 'D:\Tools\phpstudy_pro\WWW\ftp_data\robot_95' -PathType Container` 检查示例目录，按现场替换路径。若报错路径以 `'` 结尾，检查 YAML 中单引号是否成对。 |
-| 设置 `false` 后仍出现「入库后删除bag成功」 | 用 `Ctrl+C` 停止程序。确认现场从本次构建的 `bin` 复制了新版 exe，确认开关位于 YAML 顶层，并用 `-config` 指定现场文件。重启后先核对启动日志的实际配置值。 |
+| 设置 `false` 后仍出现「入库后删除bag成功」 | 用 `Ctrl+C` 停止程序。确认现场复制了项目根目录本次构建的新版 exe，确认开关位于 YAML 顶层，并用 `-config` 指定现场文件。重启后先核对启动日志的实际配置值。 |
 | 启动报「无法打开前端目录」或缺少 `index.html` | 在配置文件同级放置完整的 `frontend/dist`，包含 `index.html` 和它引用的 `assets`。 |
 | 页面可打开，点击 AI 报 `404 page not found` | 核对监听 8090 的后端进程和现场 exe 版本。用同一批构建产物更新后端与 `frontend/dist`，再刷新页面。 |
 | AI 提示找不到 Claude 或认证失败 | 在后端运行账号下检查 `claude --version` 和 `claude auth status`。需要时重新登录，或检查 `HEALTH_BAG_CLAUDE_PATH`。 |

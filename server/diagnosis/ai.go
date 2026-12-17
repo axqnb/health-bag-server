@@ -16,10 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const (
-	maxAIEvidence = 24
-	aiTimeout     = 80 * time.Second
-)
+const maxAIEvidence = 100
 
 type aiFilters struct {
 	Robot         string `json:"robot"`
@@ -91,8 +88,8 @@ func serveAIReport(db *gorm.DB) http.HandlerFunc {
 			http.Error(w, "已有 AI 分析正在运行，请稍后再试", http.StatusTooManyRequests)
 			return
 		}
-		// 单独延长 AI 请求的写入期限，以容纳诊断查询和模型响应。
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(aiTimeout + 30*time.Second))
+		// 清除当前 AI 请求的 HTTP 写入期限，由请求上下文控制取消。
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		queryCtx, stopQuery := context.WithTimeout(r.Context(), 25*time.Second)
 		results, err := readReport(queryCtx, db, scope)
 		stopQuery()
@@ -110,9 +107,7 @@ func serveAIReport(db *gorm.DB) http.HandlerFunc {
 			http.Error(w, "当前筛选范围没有可供分析的诊断结果", http.StatusUnprocessableEntity)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), aiTimeout)
-		defer cancel()
-		report, err := runClaude(ctx, input)
+		report, err := runClaude(r.Context(), input)
 		if r.Context().Err() != nil {
 			return
 		}
@@ -120,8 +115,6 @@ func serveAIReport(db *gorm.DB) http.HandlerFunc {
 			status := http.StatusBadGateway
 			if errors.Is(err, errClaudeUnavailable) {
 				status = http.StatusServiceUnavailable
-			} else if errors.Is(err, context.DeadlineExceeded) {
-				status, err = http.StatusGatewayTimeout, errors.New("Claude 分析超时，请稍后重试")
 			}
 			http.Error(w, err.Error(), status)
 			return

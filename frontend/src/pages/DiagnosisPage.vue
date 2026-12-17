@@ -157,7 +157,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div class="ai-panel">
-        <p id="ai-scope" class="ai-scope">将当前筛选结果的诊断摘要发送给 Claude，最多纳入 24 条结果。</p>
+        <p id="ai-scope" class="ai-scope">将当前筛选结果的诊断摘要发送给 Claude，最多纳入 100 条结果。</p>
         <div v-if="aiLoading" class="ai-progress">
           <p role="status">正在生成报告…</p>
           <button type="button" class="text-button" @click="resetAI">取消分析</button>
