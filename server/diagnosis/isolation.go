@@ -21,25 +21,40 @@ type forestTask struct {
 }
 
 func addForestTask(groups map[group][]forestTask, items []observation) {
-	g, p := items[0].group, items[0].point
-	g.MetricName = "Isolation Forest 异常分数"
-	configs := make([]string, 0, len(items))
-	features := make([]float64, 0, len(items))
+	type featuresForTask struct {
+		group
+		point
+		configs []string
+		values  []float64
+	}
+	sets := make(map[string]*featuresForTask, 2)
 	for _, item := range items {
-		configs = append(configs, item.group.MetricConfig)
+		if item.forest == "" {
+			continue
+		}
+		set := sets[item.forest]
+		if set == nil {
+			set = &featuresForTask{group: item.group, point: item.point}
+			sets[item.forest] = set
+		}
+		set.configs = append(set.configs, item.group.MetricConfig)
 		if item.point.Value != nil && model.Finite(*item.point.Value) {
-			features = append(features, *item.point.Value)
+			set.values = append(set.values, *item.point.Value)
 		}
 	}
-	config, _ := json.Marshal(configs)
-	g.MetricConfig = string(config)
-	p.Value, p.Samples, p.Status = nil, int64(len(features)), "特征缺失"
-	if len(features) == len(items) {
-		p.Status = "特征完整"
-	} else {
-		features = nil
+	for name, set := range sets {
+		g, p := set.group, set.point
+		g.MetricName = name
+		config, _ := json.Marshal(set.configs)
+		g.MetricConfig = string(config)
+		p.Value, p.Coverage, p.Samples, p.Status = nil, nil, int64(len(set.values)), "特征缺失"
+		if len(set.values) == len(set.configs) {
+			p.Status = "特征完整"
+		} else {
+			set.values = nil
+		}
+		groups[g] = append(groups[g], forestTask{p, set.values})
 	}
-	groups[g] = append(groups[g], forestTask{p, features})
 }
 
 func compareForest(g group, tasks []forestTask, from, to float64) (*series, bool) {
@@ -85,8 +100,16 @@ func compareForest(g group, tasks []forestTask, from, to float64) (*series, bool
 	}
 	sort.Float64s(deviations)
 	mad, upper := quantile(deviations, 0.5), max(p95, 0.5)
+	category := "任务综合指标"
+	findingType := "任务指标组合异常"
+	reason := "该任务的七项指标组合在同工况历史中较少见，请结合各单项指标核对异常来源。"
+	if g.MetricName == twistingForest {
+		category = categoryTwisting
+		findingType = "扭动指标组合异常"
+		reason = "该任务的扭动指标组合偏离同工况历史，请核对频谱、事件统计和里程计。"
+	}
 	result := &series{
-		Group: g, Metric: metric{Name: g.MetricName, Unit: "分"},
+		Group: g, Metric: metric{Name: g.MetricName, Unit: "分", Category: category},
 		Baseline: baseline{len(calibration), len(days), &median, &mad, &p95, &upper},
 		Points:   make([]point, 0, len(tasks)), Findings: []finding{}, Algorithm: "Isolation Forest",
 	}
@@ -100,8 +123,8 @@ func compareForest(g group, tasks []forestTask, from, to float64) (*series, bool
 			if score > upper {
 				i := len(result.Points)
 				result.Findings = append(result.Findings, finding{
-					Type: "任务指标组合异常", Action: "继续观察", Algorithm: "Isolation Forest",
-					Reason: "该任务的七项指标组合在同工况历史中较少见，请结合各单项指标核对异常来源。",
+					Type: findingType, Action: "继续观察", Algorithm: "Isolation Forest",
+					Reason: reason,
 					First:  i, Last: i, Peak: i, Score: p.Value, Limit: &upper,
 				})
 			}

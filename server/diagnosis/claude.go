@@ -15,7 +15,7 @@ import (
 )
 
 const aiPrompt = `你在离线诊断页面撰写 AGV 运维摘要。标准输入仅包含系统按筛选条件生成的统计摘要。
-只依据这些数据写简体中文报告。summary 用一两句概括现象及重点。findings 最多三条，每条引用能核对的车辆、路径、指标、数值或任务 ID。actions 最多三条，给出最直接的复核顺序。limitations 用一句话说明基线、证据覆盖或抽样限制。
+只依据这些数据写简体中文报告。summary 用一两句概括现象及重点。findings 最多三条，每条引用能核对的车辆、路径、指标、数值或任务 ID。actions 最多三条，给出最直接的复核顺序。limitations 用一句话说明基线、证据覆盖或抽样限制。到点上报值可能包含自学习补偿量，不能据此判定实测到点精度。
 区分已观测异常和可能解释。基线不足时不要推断正常，未找到异常只表示当前输入未显示异常。若总结果数大于提供的条数，说明只读了优先摘要。试验算法覆盖是整个日期范围的统计，在本次车辆和路径筛选之前计算。不要将综合分数当作故障概率，不要断定根因，也不要输出车辆控制命令。全文尽量在 350 个汉字内，使用纯文本。`
 
 const aiSchema = `{"type":"object","additionalProperties":false,"required":["summary","findings","actions","limitations"],"properties":{"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"string"}},"actions":{"type":"array","items":{"type":"string"}},"limitations":{"type":"string"}}}`

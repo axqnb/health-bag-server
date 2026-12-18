@@ -2,19 +2,17 @@ package diagnosis
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
 	"time"
 
 	"gorm.io/gorm"
-	"health-bag-server/config"
 	"health-bag-server/model"
 )
 
 const (
-	ruleVersion = "1"
+	ruleVersion = "2"
 	minHistory  = 10
 	minPairs    = 30
 	minCoverage = 0.8
@@ -22,9 +20,10 @@ const (
 )
 
 type metric struct {
-	Name  string  `json:"name"`
-	Unit  string  `json:"unit"`
-	Floor float64 `json:"-"`
+	Name     string  `json:"name"`
+	Unit     string  `json:"unit"`
+	Category string  `json:"category"`
+	Floor    float64 `json:"-"`
 }
 
 type group struct {
@@ -34,6 +33,7 @@ type group struct {
 	StartID      uint32 `json:"startId"`
 	FinishID     uint32 `json:"finishId"`
 	Version      string `json:"version"`
+	Subject      string `json:"subject,omitempty"`
 	MetricName   string `json:"-"`
 	MetricConfig string `json:"-"`
 }
@@ -58,6 +58,18 @@ type baseline struct {
 	Upper  *float64 `json:"upper"`
 }
 
+type distribution struct {
+	Count  int     `json:"count"`
+	Median float64 `json:"median"`
+	P95    float64 `json:"p95"`
+}
+
+type pointComparison struct {
+	Vehicles int     `json:"vehicles"`
+	Median   float64 `json:"median"`
+	IQR      float64 `json:"iqr"`
+}
+
 type finding struct {
 	Type      string   `json:"type"`
 	Action    string   `json:"action"`
@@ -71,18 +83,21 @@ type finding struct {
 }
 
 type series struct {
-	Group     group     `json:"group"`
-	Metric    metric    `json:"metric"`
-	Baseline  baseline  `json:"baseline"`
-	Points    []point   `json:"points"`
-	Findings  []finding `json:"findings"`
-	Algorithm string    `json:"algorithm,omitempty"`
+	Group           group            `json:"group"`
+	Metric          metric           `json:"metric"`
+	Baseline        baseline         `json:"baseline"`
+	Points          []point          `json:"points"`
+	Findings        []finding        `json:"findings"`
+	Algorithm       string           `json:"algorithm,omitempty"`
+	Evaluation      *distribution    `json:"evaluation,omitempty"`
+	PointComparison *pointComparison `json:"pointComparison,omitempty"`
 }
 
 type observation struct {
 	group  group
 	metric metric
 	point  point
+	forest string
 }
 
 type window struct {
@@ -121,25 +136,47 @@ func readReport(ctx context.Context, db *gorm.DB, w window) (reportResult, error
 		}
 		var process []model.ProcessControl
 		var tracking []model.ActuatorTracking
+		var twists []model.Twisting
+		var servo []model.ServoResult
+		var reach []model.ReachPrecision
 		if err := db.Where("task_id IN ?", ids).Find(&process).Error; err != nil {
 			return reportResult{}, err
 		}
-		if err := db.Where("task_id IN ? AND channel IN ?", ids, []string{"front_wheel_speed", "rear_wheel_speed"}).Find(&tracking).Error; err != nil {
+		if err := db.Where("task_id IN ?", ids).Find(&tracking).Error; err != nil {
+			return reportResult{}, err
+		}
+		if err := db.Where("task_id IN ?", ids).Find(&twists).Error; err != nil {
+			return reportResult{}, err
+		}
+		if err := db.Select("task_id", "tag_id", "vs_type", "duration", "error_x", "error_y", "error_z", "error_yaw").
+			Where("task_id IN ?", ids).Find(&servo).Error; err != nil {
+			return reportResult{}, err
+		}
+		if err := db.Omit("raw_data", "event_key").Where("task_id IN ?", ids).Find(&reach).Error; err != nil {
 			return reportResult{}, err
 		}
 		controls := make(map[uint64]model.ProcessControl, len(process))
 		for _, row := range process {
 			controls[row.TaskID] = row
 		}
-		wheels := make(map[uint64]map[string]model.ActuatorTracking)
+		channels := make(map[uint64][]model.ActuatorTracking)
 		for _, row := range tracking {
-			if wheels[row.TaskID] == nil {
-				wheels[row.TaskID] = make(map[string]model.ActuatorTracking)
-			}
-			wheels[row.TaskID][row.Channel] = row
+			channels[row.TaskID] = append(channels[row.TaskID], row)
+		}
+		twisting := make(map[uint64]model.Twisting, len(twists))
+		for _, row := range twists {
+			twisting[row.TaskID] = row
+		}
+		docking := make(map[uint64][]model.ServoResult)
+		for _, row := range servo {
+			docking[row.TaskID] = append(docking[row.TaskID], row)
+		}
+		arrivals := make(map[uint64][]model.ReachPrecision)
+		for _, row := range reach {
+			arrivals[row.TaskID] = append(arrivals[row.TaskID], row)
 		}
 		for _, task := range batch {
-			items := observations(task, controls[task.ID], wheels[task.ID])
+			items := observations(task, controls[task.ID], channels[task.ID], twisting[task.ID], docking[task.ID], arrivals[task.ID])
 			if w.Replay && len(items) > 0 {
 				addForestTask(forestGroups, items)
 			}
@@ -161,6 +198,7 @@ func readReport(ctx context.Context, db *gorm.DB, w window) (reportResult, error
 		}
 	}
 	reviewFleet(result)
+	compareReachVehicles(result, from, to)
 	var coverage []algorithmCoverage
 	if w.Replay {
 		result, coverage = compareAlgorithms(ctx, result, forestGroups, from, to)
@@ -187,82 +225,19 @@ func readReport(ctx context.Context, db *gorm.DB, w window) (reportResult, error
 	return reportResult{Series: result, Replay: coverage}, nil
 }
 
-func observations(task model.Task, process model.ProcessControl, wheels map[string]model.ActuatorTracking) []observation {
-	start, startErr := model.SecondsToNS(json.Number(task.StartTimestamp))
-	end, endErr := model.SecondsToNS(json.Number(task.EndTimestamp))
-	if startErr != nil || endErr != nil || start >= end {
-		return nil
-	}
-	p := point{ID: task.ID, Key: task.TaskKey, Start: float64(start) / 1e9, End: float64(end) / 1e9}
-	g := group{RobotID: task.RobotID, StartID: task.StartID, FinishID: task.FinishID, Version: task.AnalysisVersion}
-	if task.MapName != nil {
-		g.Map = *task.MapName
-	}
-	if task.IsLoading != nil {
-		g.Load = "空载"
-		if *task.IsLoading {
-			g.Load = "带载"
-		}
-	}
-	var items []observation
-	add := func(name, unit string, floor float64, p point, metricConfig string) {
-		g.MetricName, g.MetricConfig = name, metricConfig
-		items = append(items, observation{g, metric{name, unit, floor}, p})
-	}
-	control := p
-	control.Status, control.Samples = process.Status, process.SampleCount
-	if control.Status == "ok" && control.Samples >= 30 && process.LinearError.P95 != nil {
-		control.Value = model.Float(*process.LinearError.P95 * 1000)
-	}
-	add("横向绝对误差 P95", "mm", 1, control, "")
-	jump := control
-	jump.Value = nil
-	if control.Value != nil && process.JumpCount != nil {
-		jump.Value = model.Float(float64(*process.JumpCount) * 60 / (p.End - p.Start))
-	}
-	add("定位跳动率", "次/任务分钟", 1, jump, "")
-	var quality struct {
-		Analysis config.Analysis `json:"analysis_config"`
-	}
-	// 历史任务按入库时的轮速分析参数分组。
-	_ = json.Unmarshal([]byte(task.Quality), &quality)
-	exceed := control
-	exceed.Value = nil
-	if control.Value != nil {
-		exceed.Value = model.Float(100 * float64(process.LateralExceedCount) / float64(control.Samples))
-	}
-	// 超限样本率只比较采用相同超限阈值的任务。
-	add("横向误差超限样本率", "%", 1, exceed, fmt.Sprint(quality.Analysis.LateralThreshold))
-	settings, _ := json.Marshal(quality.Analysis.Tracking)
-	for i, channel := range []string{"front_wheel_speed", "rear_wheel_speed"} {
-		row := wheels[channel]
-		wheel := p
-		wheel.Status, wheel.Samples = row.Status, row.SampleCount
-		total := row.SampleCount + row.UnmatchedCount
-		if total > 0 {
-			coverage := float64(row.SampleCount) / float64(total)
-			wheel.Coverage = &coverage
-			if (row.Status == "ok" || row.Status == "partial") && row.SampleCount >= minPairs && coverage >= minCoverage {
-				wheel.Value = row.SpeedError.P95
-			}
-		}
-		name := []string{"前轮", "后轮"}[i]
-		add(name+"轮速跟踪误差 P95", "m/s", 0.01, wheel, string(settings))
-		if wheel.Value != nil {
-			wheel.Value = row.SpeedError.Mean
-		}
-		add(name+"轮速跟踪误差 MAE", "m/s", 0.01, wheel, string(settings))
-	}
-	return items
-}
-
 func diagnose(s *series, from, to float64) bool {
 	history := make([]float64, 0)
+	var evaluation []float64
 	days := make(map[int64]bool)
 	current := false
 	for _, p := range s.Points {
 		if p.Start >= from {
-			current = current || p.Start < to && p.Value != nil
+			if eligibleValue(p, from, to) {
+				current = true
+				if s.Metric.Category == categoryServo {
+					evaluation = append(evaluation, *p.Value)
+				}
+			}
 		} else if p.End <= from && p.Value != nil {
 			history = append(history, *p.Value)
 			days[int64(p.Start)/86400] = true
@@ -270,6 +245,10 @@ func diagnose(s *series, from, to float64) bool {
 	}
 	if !current {
 		return false
+	}
+	if len(evaluation) > 0 {
+		sort.Float64s(evaluation)
+		s.Evaluation = &distribution{Count: len(evaluation), Median: quantile(evaluation, 0.5), P95: quantile(evaluation, 0.95)}
 	}
 	s.Baseline = baseline{Count: len(history), Days: len(days)}
 	if len(history) > 0 {
@@ -282,7 +261,8 @@ func diagnose(s *series, from, to float64) bool {
 		sort.Float64s(deviations)
 		mad, p95 := quantile(deviations, 0.5), quantile(history, 0.95)
 		s.Baseline.Median, s.Baseline.MAD, s.Baseline.P95 = &median, &mad, &p95
-		if len(history) >= minHistory && len(days) >= 2 {
+		// 上报值没有标定的最小偏移量，历史完全平坦时留待补足数据。
+		if len(history) >= minHistory && len(days) >= 2 && (s.Metric.Floor > 0 || mad > 0 || p95 > median) {
 			upper := max(p95, median+max(3*1.4826*mad, s.Metric.Floor))
 			s.Baseline.Upper = &upper
 		}
@@ -312,9 +292,12 @@ func diagnose(s *series, from, to float64) bool {
 		if last > i {
 			f.Type = "连续高于基线"
 		}
+		if s.Metric.Category == categoryReach {
+			f.Type = "到点上报值 · " + f.Type
+		}
 		if last-i >= 2 {
 			f.Action = "现场检查"
-			f.Reason = "复查同车其他路径及同路径其他车辆。轮速异常检查反馈链路和轮组，横向误差或跳动异常检查地面、地图和定位日志。"
+			f.Reason = inspectionReason(s.Metric.Category)
 		}
 		s.Findings = append(s.Findings, f)
 		i = last
@@ -324,17 +307,17 @@ func diagnose(s *series, from, to float64) bool {
 
 func reviewFleet(rows []series) {
 	type cohort struct {
-		Map, Load, Metric, Config, Version string
-		StartID, FinishID                  uint32
+		Map, Load, Metric, Config, Version, Subject string
+		StartID, FinishID                           uint32
 	}
 	type candidate struct{ seriesIndex, findingIndex int }
 	groups := make(map[cohort][]candidate)
 	for si, s := range rows {
 		g := s.Group
-		if g.Map == "" || g.Load == "" {
+		if g.Map == "" || g.Load == "" || s.Metric.Category == categoryReach {
 			continue
 		}
-		key := cohort{g.Map, g.Load, g.MetricName, g.MetricConfig, g.Version, g.StartID, g.FinishID}
+		key := cohort{g.Map, g.Load, g.MetricName, g.MetricConfig, g.Version, g.Subject, g.StartID, g.FinishID}
 		for fi, f := range s.Findings {
 			if f.Last-f.First >= 2 {
 				groups[key] = append(groups[key], candidate{si, fi})

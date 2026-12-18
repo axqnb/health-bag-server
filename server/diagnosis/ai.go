@@ -21,34 +21,40 @@ const maxAIEvidence = 100
 type aiFilters struct {
 	Robot         string `json:"robot"`
 	Path          string `json:"path"`
+	Category      string `json:"category"`
 	Action        string `json:"action"`
 	Algorithm     string `json:"algorithm"`
 	OnlyAnomalies bool   `json:"onlyAnomalies"`
 }
 
 type aiEvidence struct {
-	Robot       int64     `json:"vehicle_id"`
-	StartID     uint32    `json:"start_point"`
-	FinishID    uint32    `json:"end_point"`
-	Load        string    `json:"load,omitempty"`
-	Metric      string    `json:"metric"`
-	Unit        string    `json:"unit"`
-	Value       *float64  `json:"current_value"`
-	TaskID      uint64    `json:"task_id"`
-	From        time.Time `json:"start_utc"`
-	To          time.Time `json:"end_utc"`
-	Samples     int64     `json:"valid_samples"`
-	PairRate    *float64  `json:"pair_rate,omitempty"`
-	Median      *float64  `json:"history_median"`
-	Upper       *float64  `json:"diagnostic_upper_limit"`
-	History     int       `json:"history_samples"`
-	HistoryDays int       `json:"history_days"`
-	Type        string    `json:"finding"`
-	Action      string    `json:"existing_suggestion"`
-	Algorithm   string    `json:"algorithm"`
-	Score       *float64  `json:"algorithm_score,omitempty"`
-	ScoreLimit  *float64  `json:"algorithm_score_limit,omitempty"`
-	abnormal    bool
+	Robot           int64            `json:"vehicle_id"`
+	StartID         uint32           `json:"start_point"`
+	FinishID        uint32           `json:"end_point"`
+	Load            string           `json:"load,omitempty"`
+	Category        string           `json:"category"`
+	Subject         string           `json:"subject,omitempty"`
+	Metric          string           `json:"metric"`
+	Unit            string           `json:"unit"`
+	Value           *float64         `json:"current_value"`
+	TaskID          uint64           `json:"task_id"`
+	From            time.Time        `json:"start_utc"`
+	To              time.Time        `json:"end_utc"`
+	Samples         int64            `json:"valid_samples"`
+	PairRate        *float64         `json:"pair_rate,omitempty"`
+	Median          *float64         `json:"history_median"`
+	HistoryP95      *float64         `json:"history_p95"`
+	Upper           *float64         `json:"diagnostic_upper_limit"`
+	History         int              `json:"history_samples"`
+	HistoryDays     int              `json:"history_days"`
+	Type            string           `json:"finding"`
+	Action          string           `json:"existing_suggestion"`
+	Algorithm       string           `json:"algorithm"`
+	Score           *float64         `json:"algorithm_score,omitempty"`
+	ScoreLimit      *float64         `json:"algorithm_score_limit,omitempty"`
+	Evaluation      *distribution    `json:"evaluation_distribution,omitempty"`
+	PointComparison *pointComparison `json:"arrival_point_comparison,omitempty"`
+	abnormal        bool
 }
 
 type aiInput struct {
@@ -133,7 +139,8 @@ func summarizeForAI(results reportResult, scope window, filters aiFilters) aiInp
 	from, to := float64(scope.From.Unix()), float64(scope.To.Unix())
 	for _, s := range results.Series {
 		if (filters.Robot != "" && filters.Robot != strconv.FormatInt(s.Group.RobotID, 10)) ||
-			(filters.Path != "" && filters.Path != fmt.Sprintf("%d → %d", s.Group.StartID, s.Group.FinishID)) {
+			(filters.Path != "" && filters.Path != fmt.Sprintf("%d → %d", s.Group.StartID, s.Group.FinishID)) ||
+			(filters.Category != "" && filters.Category != s.Metric.Category) {
 			continue
 		}
 		if len(s.Findings) > 0 {
@@ -195,10 +202,10 @@ func (input *aiInput) add(s series, f finding, abnormal bool, filters aiFilters)
 	p := s.Points[f.Peak]
 	input.Evidence = append(input.Evidence, aiEvidence{
 		Robot: s.Group.RobotID, StartID: s.Group.StartID, FinishID: s.Group.FinishID, Load: s.Group.Load,
-		Metric: s.Metric.Name, Unit: s.Metric.Unit, Value: p.Value, TaskID: p.ID,
+		Category: s.Metric.Category, Subject: s.Group.Subject, Metric: s.Metric.Name, Unit: s.Metric.Unit, Value: p.Value, TaskID: p.ID,
 		From: time.Unix(int64(s.Points[f.First].Start), 0).UTC(), To: time.Unix(int64(s.Points[f.Last].End), 0).UTC(),
-		Samples: p.Samples, PairRate: p.Coverage, Median: s.Baseline.Median, Upper: s.Baseline.Upper,
+		Samples: p.Samples, PairRate: p.Coverage, Median: s.Baseline.Median, HistoryP95: s.Baseline.P95, Upper: s.Baseline.Upper,
 		History: s.Baseline.Count, HistoryDays: s.Baseline.Days, Type: f.Type, Action: f.Action, Algorithm: algorithm,
-		Score: f.Score, ScoreLimit: f.Limit, abnormal: abnormal,
+		Score: f.Score, ScoreLimit: f.Limit, Evaluation: s.Evaluation, PointComparison: s.PointComparison, abnormal: abnormal,
 	})
 }

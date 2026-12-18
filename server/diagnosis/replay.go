@@ -71,6 +71,12 @@ func compareSeries(ctx context.Context, s *series, from, to float64) (drift, cha
 	}
 	center := *s.Baseline.Median
 	scale := max(1.4826*(*s.Baseline.MAD), s.Metric.Floor/3)
+	if scale == 0 {
+		scale = (*s.Baseline.P95 - center) / 3
+	}
+	if scale <= 0 {
+		return false, false
+	}
 	for first := 0; first < len(s.Points); {
 		if ctx.Err() != nil {
 			return drift, changes

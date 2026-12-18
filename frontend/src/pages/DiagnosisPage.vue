@@ -16,7 +16,7 @@ const aiResult = ref(null)
 const aiLoading = ref(false)
 const aiError = ref('')
 const selected = ref(null)
-const emptyFilters = { robot: '', path: '', action: '', algorithm: '' }
+const emptyFilters = { robot: '', path: '', category: '', action: '', algorithm: '' }
 const filters = ref({ ...emptyFilters })
 const onlyAnomalies = ref(false)
 const page = ref(1)
@@ -30,6 +30,7 @@ const insufficientCount = computed(() => entries.value.filter(entry => entry.ser
 const baseFields = [
   { key: 'robot', label: '车辆', value: entry => String(entry.series.group.robotId) },
   { key: 'path', label: '路径', value: entry => route(entry.series.group) },
+  { key: 'category', label: '分析对象', value: entry => entry.series.metric.category || '其他' },
   { key: 'action', label: '处置建议', value: entry => entry.finding.action },
 ]
 const fields = computed(() => report.value?.replay ? [...baseFields, {
@@ -141,7 +142,7 @@ onBeforeUnmount(() => {
       <details v-if="report.replay" class="replay-requirements">
         <summary>评估条件</summary>
         <p>EWMA 和 CUSUM 每个指标至少需要 10 个历史任务，跨 2 个采样日，评估期至少需要 5 个连续有效任务。PELT 同样需要历史基线，评估期至少需要 16 个连续有效任务。</p>
-        <p>Isolation Forest 按车辆、路径及工况分组，需要至少 60 个七项指标齐全的历史任务，跨 2 个采样日，训练集至少有两项指标出现过变化。只有指标齐全的评估任务才会评分。</p>
+        <p>Isolation Forest 分别分析任务七项指标和扭动指标。每组至少需要 60 个所需指标齐全的历史任务，跨 2 个采样日，训练集至少有两项指标出现过变化。</p>
       </details>
       <div class="tools table-tools">
         <div class="segments" aria-label="结果类型">
@@ -185,7 +186,7 @@ onBeforeUnmount(() => {
           <thead><tr><th>车辆 / 路径</th><th>诊断指标</th><th>当前值</th><th>较基线</th><th>任务时间</th><th>判定 / 处置</th><th scope="col">详情</th></tr></thead>
           <tbody><tr v-for="entry in visible" :key="entry.id">
             <td>车辆 {{ entry.series.group.robotId }}<small>{{ route(entry.series.group) }}</small></td>
-            <td><button class="text-button" type="button" @click="open(entry)">{{ entry.series.metric.name }}</button></td>
+            <td><button class="text-button" type="button" @click="open(entry)">{{ entry.series.metric.name }}</button><small v-if="entry.series.group.subject">{{ entry.series.group.subject }}</small></td>
             <td class="number">{{ measure(entry.point.value, entry.series.metric.unit) }}</td>
             <td class="number">{{ change(entry) }}</td>
             <td>{{ stamp(entry.series.points[entry.finding.first ?? entry.finding.peak].start) }}<small v-if="entry.finding.last != null">至 {{ stamp(entry.series.points[entry.finding.last].end) }}</small></td>

@@ -23,6 +23,20 @@ const facts = [
 if (finding.score != null && !series.algorithm) {
   facts.push(['检测分数 / 阈值', fmt(finding.score) + ' / ' + fmt(finding.limit)])
 }
+if (series.evaluation) {
+  facts.push(
+    ['评估期中位数', measure(series.evaluation.median, metric.unit)],
+    ['评估期 P95', measure(series.evaluation.p95, metric.unit)],
+    ['评估期有效任务', series.evaluation.count + ' 次任务'],
+  )
+}
+if (series.pointComparison) {
+  facts.push(
+    ['同点位参与车辆', series.pointComparison.vehicles + ' 辆'],
+    ['各车中位数的中位数', measure(series.pointComparison.median, metric.unit)],
+    ['各车中位数的四分位距', measure(series.pointComparison.iqr, metric.unit)],
+  )
+}
 async function openTask(id) {
   selected.value = id
   await nextTick()
@@ -33,7 +47,8 @@ async function openTask(id) {
 <template>
   <button class="text-button back" type="button" @click="$emit('back')"><ArrowLeft :size="16" />返回诊断列表</button>
   <div class="page-title"><h1>{{ metric.name }}</h1><span>{{ finding.algorithm ? finding.algorithm + ' · ' : '' }}{{ finding.type }}</span></div>
-  <p class="metadata">车辆 {{ group.robotId }} · {{ route(group) }} · 地图 {{ group.map || '未知' }} · 载荷 {{ group.load || '未知' }} · 分析版本 {{ group.version }}</p>
+  <p class="metadata">车辆 {{ group.robotId }} · {{ route(group) }}<template v-if="group.subject"> · {{ group.subject }}</template> · 地图 {{ group.map || '未知' }} · 载荷 {{ group.load || '未知' }} · 分析版本 {{ group.version }}</p>
+  <p v-if="metric.category === '到点精度'" class="metadata">到点上报值可能包含自学习补偿量，实测精度需要现场复核。</p>
   <dl class="overview detail-facts"><div v-for="[label, value] in facts" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div></dl>
   <section class="panel detail-panel">
     <div class="section-title"><h2>任务趋势</h2><span>历史窗口 {{ stamp(report.historyFrom) }} 至 {{ stamp(report.from) }}（截止不含）</span></div>
